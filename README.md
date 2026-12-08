@@ -6,7 +6,9 @@
 ![Threadline investigation overview](docs/screenshots/01_overview.png)
 *Investigation overview for a month of real Telegram and YouTube content about one news story: 16,000 items
 collected, 1,300 spam/hashtag-hijacking items filtered out, 111 narratives found, 87 claims fact-checked
-(4 false or misleading), 18 coordinated account clusters. Every number opens the evidence behind it.*
+(4 false or misleading), 18 coordinated account clusters. Below: items collected per day by platform, the claim
+verdicts, and **Narrative activity** — daily volume of the largest narratives, showing when each storyline peaked.
+Every number opens the evidence behind it.*
 
 ---
 
