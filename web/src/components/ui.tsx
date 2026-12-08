@@ -1,0 +1,170 @@
+import { ReactNode, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { LEVEL, PLATFORM_COLOR, PLATFORM_LABEL, VERDICT } from "../theme";
+import { InfoTip } from "./InfoTip";
+export { InfoTip, Lbl } from "./InfoTip";
+
+export const fmtNum = (n: number | null | undefined) =>
+  n === null || n === undefined ? "–" : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(0)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+
+/** The viewer's own time zone (from the browser / operating system): every time on screen is shown in it. */
+export const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const tzPart = (style: "long" | "shortOffset") =>
+  new Intl.DateTimeFormat("en-GB", { timeZone: TZ, timeZoneName: style }).formatToParts(new Date())
+    .find((p) => p.type === "timeZoneName")?.value ?? "";
+/** e.g. "India Standard Time (GMT+5:30)" */
+export const TZ_LABEL = `${tzPart("long")} (${tzPart("shortOffset")})`;
+export const fmtTime = (iso: string | null | undefined, withTime = true) => {
+  if (!iso) return "–";
+  const d = new Date(iso);
+  return d.toLocaleString("en-GB", { timeZone: TZ, day: "2-digit", month: "short", year: "numeric",
+    ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}) });
+};
+export const fmtLag = (s: number) => {
+  const a = Math.abs(s);
+  if (a < 3600) return `${Math.round(a / 60)} min`;
+  if (a < 86400) return `${(a / 3600).toFixed(1)} h`;
+  return `${(a / 86400).toFixed(1)} d`;
+};
+
+export const ITEM_TYPE_LABEL: Record<string, string> = {
+  tg_message: "Telegram post", yt_video: "YouTube video", yt_comment: "YouTube comment", yt_reply: "YouTube reply",
+};
+
+export function Card({ title, subtitle, actions, children, className = "", info }:
+  { title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; info?: string }) {
+  return (
+    <section className={`card ${className}`}>
+      {(title || actions) && (
+        <header className="card-h">
+          <div>
+            {title && <h3>{title}{info && <InfoTip k={info} />}</h3>}
+            {subtitle && <div className="card-sub">{subtitle}</div>}
+          </div>
+          {actions && <div className="card-actions">{actions}</div>}
+        </header>
+      )}
+      {children}
+    </section>
+  );
+}
+
+export function Stat({ label, value, sub, tone, to, onClick, hint, info }:
+  { label: string; value: ReactNode; sub?: ReactNode; tone?: string; to?: string; onClick?: () => void; hint?: string; info?: string }) {
+  const cls = `stat ${tone ? `tone-${tone}` : ""} ${to || onClick ? "stat-link" : ""}`;
+  const body = <>
+    <div className="stat-label">{label}{info && <InfoTip k={info} />}{(to || onClick) && <span className="stat-go" aria-hidden>→</span>}</div>
+    <div className="stat-value">{value}</div>
+    {sub && <div className="stat-sub">{sub}</div>}
+  </>;
+  if (to) return <Link to={to} className={cls} title={hint}>{body}</Link>;
+  if (onClick) return <button type="button" className={cls} onClick={onClick} title={hint}>{body}</button>;
+  return <div className={cls}>{body}</div>;
+}
+
+export const fmtDuration = (s: number | null | undefined) => {
+  if (s === null || s === undefined) return "–";
+  if (s < 60) return `${Math.round(s)}s`;
+  const m = Math.floor(s / 60), h = Math.floor(m / 60);
+  return h ? `${h}h ${m % 60}m` : `${m}m ${Math.round(s % 60)}s`;
+};
+
+export function PlatformBadge({ p }: { p: string }) {
+  return (
+    <span className="badge platform" style={{ borderColor: PLATFORM_COLOR[p], color: "#191919" }}>
+      <i style={{ background: PLATFORM_COLOR[p] }} />{PLATFORM_LABEL[p] ?? p}
+    </span>
+  );
+}
+
+export function VerdictPill({ v, info = true }: { v: string; info?: boolean }) {
+  const s = VERDICT[v] ?? { color: "#999", icon: "•", tone: "neutral" };
+  return <span className={`pill tone-${s.tone}`}><b aria-hidden>{s.icon}</b>{v}{info && <InfoTip k={`verdict.${v}`} />}</span>;
+}
+
+export function LevelPill({ level, score }: { level: string; score?: number }) {
+  const s = LEVEL[level] ?? { tone: "neutral" };
+  return <span className={`pill tone-${s.tone}`}><b aria-hidden>▲</b>{level}{score !== undefined && ` · ${score.toFixed(2)}`}<InfoTip k="col.level" /></span>;
+}
+
+export function EvidenceTag({ level }: { level: "confirmed" | "inferred" | string }) {
+  return level === "confirmed"
+    ? <span className="tag tag-confirmed" title="Explicit platform evidence (forward header or link)">● Confirmed<InfoTip k="prop.evidence" /></span>
+    : <span className="tag tag-inferred" title="Inferred from text similarity and timing">◌ Inferred<InfoTip k="prop.evidence" /></span>;
+}
+
+export function MethodTag({ method, model }: { method: string; model?: string | null }) {
+  const llm = method === "llm" || method.startsWith("llm");
+  return (
+    <span className={`tag ${llm ? "tag-llm" : "tag-det"}`}
+      title={llm ? "Generated by a language model from the collected records; validated and grounded" : "Deterministic method (no language model)"}>
+      {llm ? `AI-assisted${model ? ` · ${model}` : ""}` : "Deterministic"}<InfoTip k="tag.method" />
+    </span>
+  );
+}
+
+export function SyntheticTag() {
+  return <span className="tag tag-synthetic" title="Fictional record from the demonstration dataset">SYNTHETIC<InfoTip k="tag.synthetic" /></span>;
+}
+
+export function Loading({ label = "Loading…" }: { label?: string }) {
+  return <div className="loading"><span className="spinner" />{label}</div>;
+}
+
+export function ErrorBox({ error }: { error: unknown }) {
+  return <div className="error-box">⚠ {error instanceof Error ? error.message : String(error)}</div>;
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="empty">{children}</div>;
+}
+
+export function Progress({ value }: { value: number }) {
+  return <div className="progress"><div style={{ width: `${Math.round(value * 100)}%` }} /></div>;
+}
+
+export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
+  const [state, setState] = useState<{ data?: T; error?: unknown; loading: boolean }>({ loading: true });
+  useEffect(() => {
+    let live = true;
+    setState((s) => ({ ...s, loading: true }));
+    fn().then((data) => live && setState({ data, loading: false }))
+      .catch((error) => live && setState({ error, loading: false }));
+    return () => { live = false; };
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  return state;
+}
+
+export function Tabs<T extends string>({ value, onChange, options }:
+  { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[] }) {
+  return (
+    <div className="tabs" role="tablist">
+      {options.map((o) => (
+        <button key={o.value} role="tab" aria-selected={value === o.value}
+          className={value === o.value ? "active" : ""} onClick={() => onChange(o.value)}>{o.label}</button>
+      ))}
+    </div>
+  );
+}
+
+export function Modal({ open, onClose, title, children, wide }:
+  { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; wide?: boolean }) {
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose]);
+  if (!open) return null;
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className={`modal ${wide ? "wide" : ""}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal>
+        <header><h3>{title}</h3><button className="icon-btn" onClick={onClose} aria-label="Close">✕</button></header>
+        <div className="modal-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+export function Info({ children }: { children: ReactNode }) {
+  return <div className="info-note">ⓘ {children}</div>;
+}

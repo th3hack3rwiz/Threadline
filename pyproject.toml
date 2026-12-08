@@ -1,0 +1,44 @@
+[project]
+name = "socmint"
+version = "1.0.0"
+description = "Threadline - narrative & influence intelligence for Telegram and YouTube"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+    "httpx>=0.27",
+    "python-dotenv>=1.0",
+    "telethon>=1.36",
+    "cryptography>=42",
+    "numpy>=1.26",
+    "scikit-learn>=1.5",
+    "networkx>=3.3",
+    "pillow>=10.3",
+    "jinja2>=3.1",
+    "tzdata>=2024.1",
+]
+
+[project.scripts]
+socmint = "socmint.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.2",
+]
+
+[tool.uv]
+python-preference = "only-managed"
+package = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["socmint"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,28 @@
+# Secrets - never commit
+.env
+*.session
+*.session-journal
+*.session.enc
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Node / web build
+node_modules/
+dist/
+
+# Local data (database, demo assets, ground truth, caches)
+data/
+*.log
+*.tsbuildinfo
+
+# Editor and assistant settings (local only)
+.vscode/
+.claude/
+CLAUDE.md
+
+# Internal notes (local only)
+docs/REQUIREMENTS_TRACKER.md

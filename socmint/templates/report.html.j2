@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Intelligence Report - {{ inv.name }}{% if title_suffix %} - {{ title_suffix }}{% endif %}</title>
+<style>
+  :root { --ink:#16202c; --muted:#5b6876; --line:#dfe4ea; --bg:#f6f8fa; --accent:#23188d; --brand:#e40e53;
+          --red:#b42318; --amber:#b54708; --green:#067647; --grey:#475467; --blue:#175cd3; }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.55 "Segoe UI", system-ui, -apple-system, Arial, sans-serif; color: var(--ink); margin: 0; background: #fff; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 32px 40px 64px; }
+  .banner { padding: 8px 40px; font-weight: 600; letter-spacing: .04em; font-size: 12px; text-transform: uppercase; }
+  .banner.synthetic { background: #fef0c7; color: #7a2e0e; border-bottom: 1px solid #fedf89; }
+  .banner.live { background: #ecebf8; color: #23188d; border-bottom: 1px solid #cfcbf0; }
+  h1 { font-size: 26px; margin: 18px 0 4px; }
+  h2 { font-size: 18px; margin: 36px 0 10px; padding-bottom: 6px; border-bottom: 2px solid var(--accent); color: var(--accent); }
+  .brandbar { display: flex; align-items: center; gap: 10px; padding: 14px 40px; background: var(--accent); color: #fff; }
+  .brandbar b { font-size: 18px; letter-spacing: .02em; } .brandbar b i { color: var(--brand); font-style: normal; }
+  .brandbar span { font-size: 12px; opacity: .8; }
+  .eng { font-size: 12px; color: var(--muted); } .eng b { color: var(--ink); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  h3 { font-size: 15px; margin: 22px 0 6px; }
+  .sub { color: var(--muted); }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 18px 0; }
+  .meta div { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+  .meta b { display: block; font-size: 20px; }
+  .meta span { color: var(--muted); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 13px; }
+  th, td { text-align: left; vertical-align: top; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  th { background: var(--bg); font-weight: 600; font-size: 12px; color: var(--muted); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid; }
+  .v-Contradicted { color: var(--red); border-color: #fda29b; background: #fef3f2; }
+  .v-Potentially { color: var(--amber); border-color: #fec84b; background: #fffaeb; }
+  .v-Supported { color: var(--green); border-color: #75e0a7; background: #ecfdf3; }
+  .v-Unverified { color: var(--grey); border-color: #d0d5dd; background: #f9fafb; }
+  .v-Insufficient { color: var(--blue); border-color: #b2ccff; background: #eff4ff; }
+  .lvl-High { color: var(--red); border-color: #fda29b; background: #fef3f2; }
+  .lvl-Medium { color: var(--amber); border-color: #fec84b; background: #fffaeb; }
+  .lvl-Low { color: var(--grey); border-color: #d0d5dd; background: #f9fafb; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 12px 0; page-break-inside: avoid; }
+  .quote { border-left: 3px solid var(--line); padding: 4px 10px; margin: 6px 0; color: #344054; white-space: pre-wrap; }
+  .small { font-size: 12px; color: var(--muted); }
+  a { color: var(--accent); word-break: break-all; }
+  ul.notes li { margin: 3px 0; }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-right: 4px; }
+  [dir=auto] { unicode-bidi: plaintext; }
+  @media print { .wrap { padding: 0 12mm; } h2 { page-break-after: avoid; } a { color: var(--ink); } }
+</style>
+</head>
+<body>
+{% macro eng(it) -%}
+  {%- set parts = [] -%}
+  {%- if it.views is not none %}{% set _ = parts.append('<b>' ~ '{:,}'.format(it.views) ~ '</b> views') %}{% endif -%}
+  {%- if it.likes is not none %}{% set _ = parts.append('<b>' ~ '{:,}'.format(it.likes) ~ '</b> ' ~ ('reactions' if it.platform == 'telegram' else 'likes')) %}{% endif -%}
+  {%- if it.forwards is not none %}{% set _ = parts.append('<b>' ~ '{:,}'.format(it.forwards) ~ '</b> forwards') %}{% endif -%}
+  {%- if it.comment_count is not none %}{% set _ = parts.append('<b>' ~ '{:,}'.format(it.comment_count) ~ '</b> comments') %}{% endif -%}
+  {%- if it.reply_count is not none %}{% set _ = parts.append('<b>' ~ '{:,}'.format(it.reply_count) ~ '</b> replies') %}{% endif -%}
+  <span class="eng">{{ (parts | join(' · ')) | safe if parts else 'engagement not reported by the platform' }}</span>
+{%- endmacro %}
+{% macro neng(e) -%}
+  {%- if e -%}{%- for key, label in [('views','views'),('likes_reactions','likes/reactions'),('forwards','forwards'),('comments_replies','comments/replies')] -%}
+  {%- if e[key] is not none %}<b>{{ '{:,}'.format(e[key]) }}</b> {{ label }}{% if not loop.last %} · {% endif %}{% endif -%}
+  {%- endfor -%}{%- endif -%}
+{%- endmacro %}
+<div class="brandbar"><b>Thread<i>line</i></b><span>Narrative &amp; influence intelligence</span></div>
+<div class="banner {{ 'synthetic' if prov.is_synthetic else 'live' }}">{{ prov.data_mode }}{% if prov.is_synthetic %} - all organisations, accounts, posts and fact-checks are fictional{% endif %}</div>
+<div class="wrap">
+  <div class="small">Threadline Intelligence Report · generated {{ prov.generated_at }} · {{ prov.generator }}</div>
+  <h1>{{ inv.name }}</h1>
+  {% if title_suffix %}<div class="sub" style="font-size:16px">{{ title_suffix }}</div>{% endif %}
+  <div class="sub">Topic: {{ (inv.topic.keywords + inv.topic.entities) | join(', ') }}{% if inv.topic.hashtags %} · {% for h in inv.topic.hashtags %}#{{ h.lstrip('#') }} {% endfor %}{% endif %}
+    · Period {{ inv.start_date }} to {{ inv.end_date }} · Platforms: {{ inv.platforms | join(', ') | title }}</div>
+
+  {% if scope == 'full' %}
+  <div class="meta">
+    <div><b>{{ ov.total_items }}</b><span>items collected</span></div>
+    <div><b>{{ ov.narratives | length }}</b><span>narratives</span></div>
+    <div><b>{{ claims | length }}</b><span>claims assessed</span></div>
+    <div><b>{{ clusters | length }}</b><span>coordination clusters</span></div>
+  </div>
+  <h2>1. Executive summary</h2>
+  <ul>{% for s in summary %}<li>{{ s }}</li>{% endfor %}</ul>
+  <p class="small">Summary generated deterministically from the analytical results below (no LLM-written text).</p>
+  <h3>Top narratives by volume</h3>
+  <table><tr><th>Narrative</th><th class="num">Items</th><th class="num">Views</th><th class="num">Likes / reactions</th>
+    <th class="num">Forwards</th><th class="num">Comments / replies</th><th>First observed</th></tr>
+    {% for n in top_table[:15] %}{% set e = n.trend.engagement or {} %}
+    <tr><td dir="auto">{{ n.title }}{% if n.trend.kind == 'audience' %} <span class="tag">audience discussion</span>{% endif %}</td>
+      <td class="num">{{ n.size }}</td>
+      {% for key in ['views', 'likes_reactions', 'forwards', 'comments_replies'] %}
+      <td class="num">{{ '{:,}'.format(e[key]) if e.get(key) is not none else '–' }}</td>{% endfor %}
+      <td class="small">{{ n.first_seen }}</td></tr>{% endfor %}
+  </table>
+  <p class="small">Engagement = sums of the metrics each platform reports for the items in the narrative (Telegram: views,
+    reactions, forwards, replies; YouTube: views, likes, comment counts). “–” = not reported by the platform; no values are estimated.</p>
+  {% endif %}
+
+  {% if narratives %}
+  <h2>{{ '2. ' if scope == 'full' }}Narratives</h2>
+  {% for n in narratives %}
+  <div class="card">
+    <h3>{{ n.title }}</h3>
+    <div class="small"><span class="tag">{{ n.category }}</span>{{ n.size }} items · {{ n.first_seen }} → {{ n.last_seen }} ·
+      {% for p, c in n.platforms.items() %}{{ p }} {{ c }}{% if not loop.last %}, {% endif %}{% endfor %} ·
+      labels: {{ 'LLM (' ~ n.model ~ ')' if n.method == 'llm' else 'deterministic (no LLM)' }}</div>
+    <div class="eng">Engagement: {{ neng(n.trend.engagement) }}</div>
+    <p dir="auto">{{ n.summary }}</p>
+    {% if n.key_claims %}<b>Key claims (each matched to source posts)</b>
+    <ul>{% for c in n.key_claims %}<li dir="auto">{{ c.text }} <span class="small">(items {{ c.source_item_ids | join(', ') }})</span></li>{% endfor %}</ul>{% endif %}
+    {% if n.origin and n.origin.earliest_observed %}
+    {% set e = n.origin.earliest_observed[0] %}
+    <b>Earliest observed item</b> <span class="small">(earliest in collected data, not necessarily the originator)</span>
+    <div class="quote" dir="auto">{{ e.published_at }} · {{ e.platform }} · {{ e.display_name or 'unknown account' }}{% if e.url %} · <a href="{{ e.url }}">{{ e.url }}</a>{% endif %}
+{{ (e.title ~ ' ') if e.title }}{{ e.text }}
+{{ eng(e) }}</div>
+    {% endif %}
+    <b>Representative posts</b>
+    {% for r in n.representatives[:3] %}
+    <div class="quote" dir="auto">{{ r.published_at }} · {{ r.platform }} · {{ r.account_name or '' }}{% if r.url %} · <a href="{{ r.url }}">source</a>{% endif %}
+{{ (r.title ~ ' - ') if r.title }}{{ r.text[:400] }}
+{{ eng(r) }}</div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  {% if claims %}
+  <h2>{{ '3. ' if scope == 'full' }}Claim assessment</h2>
+  <p class="small">Verdicts are decided by explicit rules over retrieved evidence: published fact-checks, independent news
+    reporting (at least two outlets must report a claim as fact) and posts by designated reference sources. An LLM's opinion
+    is never used as evidence. "Unverified" means no evidence addressing the claim was found.</p>
+  {% for c in claims %}
+  <div class="card">
+    <span class="pill v-{{ c.verdict.split(' ')[0] }}">{{ c.verdict }}</span>
+    <span class="small">confidence {{ c.confidence_label }} ({{ '%.2f' % c.confidence }}) · appears in {{ c.item_ids | length }} item(s)</span>
+    <h3 dir="auto">{{ c.text }}</h3>
+    <div>{{ c.explanation }}</div>
+    {% if c.framing_flags %}<div class="small" style="margin-top:6px">Framing: {% for f in c.framing_flags %}<span class="tag">{{ f.flag | replace('_',' ') }}{% if f.triggers %}: {{ f.triggers | join(', ') }}{% endif %}</span>{% endfor %}</div>{% endif %}
+    {% if c.evidence %}
+    <table><tr><th>Evidence</th><th>Stance</th><th>Source</th></tr>
+      {% for e in c.evidence %}
+      <tr><td dir="auto">{% if e.kind == 'fact_check' %}<b>Fact-check:</b> {{ e.title }}<br><span class="small">Rating: {{ e.rating }} · reviewed claim: {{ e.reviewed_claim }}</span>
+          {% elif e.kind == 'reference_source' %}<b>Reference source:</b> “{{ e.quote }}”
+          {% elif e.kind == 'news_report' %}<b>News report:</b> {{ e.title }}
+          {% else %}<b>Conflicting statement in collected data</b> (context only): “{{ e.quote }}”{% endif %}</td>
+        <td>{% if e.kind == 'news_report' %}{{ {'supports': 'reports as fact', 'contradicts': 'may differ (low reliability)', 'mentions': 'reports allegation / denial', 'misattributed': 'about a different person/entity'}.get(e.stance, e.stance) }}{% else %}{{ e.stance | replace('_',' ') }}{% endif %}<br><span class="small">{{ e.stance_method }}</span></td>
+        <td>{{ e.source_name or '' }}{% if e.date %}<br><span class="small">{{ e.date }}</span>{% endif %}{% if e.url %}<br><a href="{{ e.url }}">{{ e.url }}</a>{% endif %}</td></tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+    {% if c.item_ids %}<div class="small">Source items:
+      {% for iid in c.item_ids[:5] %}{% set it = items.get(iid) %}{% if it %}<div class="quote" dir="auto">{{ it.published_at }} · {{ it.platform }} · {{ it.account_name or '' }}{% if it.url %} · <a href="{{ it.url }}">{{ it.url }}</a>{% endif %}
+{{ (it.title or it.text)[:260] }}
+{{ eng(it) }}</div>{% endif %}{% endfor %}</div>{% endif %}
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  {% if clusters is defined %}
+  <h2>{{ '4. ' if scope == 'full' }}Coordinated activity</h2>
+  <p class="small">A pair of accounts is flagged only when at least two independent indicators are observed (near-identical content,
+    synchronised posting beyond chance, forwarding/linking, re-used profile images, close creation dates). The indicators are observed
+    facts; common control of the accounts is an inference.</p>
+  {% if not clusters %}<p>No cluster met the criteria.</p>{% endif %}
+  {% for c in clusters %}
+  <div class="card">
+    <span class="pill lvl-{{ c.level }}">{{ c.level }} · score {{ c.score }}</span>
+    <h3>Cluster #{{ c.id }} - {{ c.members | length }} accounts</h3>
+    <div>{{ c.explanation }}</div>
+    <table><tr><th>Account</th><th>Platform</th><th>Created</th><th>Items</th></tr>
+      {% for a in c.accounts %}<tr><td dir="auto">{{ a.display_name }}{% if a.url %}<br><a href="{{ a.url }}">{{ a.url }}</a>{% endif %}</td><td>{{ a.platform }}</td>
+        <td>{{ (a.created_at or 'not exposed by platform')[:10] }}</td><td>{{ a['items'] }}</td></tr>{% endfor %}
+    </table>
+    <b>Strongest account pairs</b>
+    <table><tr><th>Pair</th><th>Score</th><th>Observed indicators</th></tr>
+      {% set names = {} %}{% for a in c.accounts %}{% set _ = names.update({a.id: a.display_name}) %}{% endfor %}
+      {% for p in (c.pairs | sort(attribute='score', reverse=True))[:8] %}
+      <tr><td dir="auto">{{ names.get(p.account_a) }} ↔ {{ names.get(p.account_b) }}</td><td>{{ p.score }}</td>
+        <td class="small">{% set i = p.indicators %}
+          {% if i.dup_count %}{{ i.dup_count }} near-identical post pair(s); {% endif %}
+          {% if i.sync_events %}{{ i.sync_events }} synchronised posts (≈{{ i.sync_expected_by_chance }} expected by chance); {% endif %}
+          {% if i.amplification_count %}{{ i.amplification_count }} forward/link(s){{ ' (reciprocal)' if i.reciprocal_amplification }}; {% endif %}
+          {% if i.avatar %}profile image re-used (hash distance {{ i.avatar[0].hamming }}); {% endif %}
+          {% if i.creation %}created {{ i.creation[0].gap_days }} day(s) apart; {% endif %}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  {% if propagation is defined %}
+  <h2>5. Origin and cross-platform propagation</h2>
+  <table><tr><th>Narrative</th><th>Earliest observed</th><th>First on Telegram</th><th>First on YouTube</th></tr>
+    {% for n in propagation.narratives %}
+    <tr><td dir="auto">{{ n.title }}</td>
+      <td class="small">{% if n.earliest %}{{ n.earliest.published_at }}<br>{{ n.earliest.display_name }}{% endif %}</td>
+      <td class="small">{% if n.first_by_platform.telegram %}{{ n.first_by_platform.telegram.published_at }}<br>{{ n.first_by_platform.telegram.account }}{% else %}-{% endif %}</td>
+      <td class="small">{% if n.first_by_platform.youtube %}{{ n.first_by_platform.youtube.published_at }}<br>{{ n.first_by_platform.youtube.account }}{% else %}-{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="small">Propagation links: {% for e in propagation.edge_counts %}{{ e.n }} {{ e.relation | replace('_',' ') }} ({{ e.evidence_level }}){% if not loop.last %}, {% endif %}{% endfor %}.
+    Confirmed = explicit forward header or link; inferred = text similarity and timing only.</p>
+  {% endif %}
+
+  <h2>Method, provenance and limitations</h2>
+  <ul class="notes">
+    {% if meta.engine %}<li>Analysis engine: {{ meta.engine.llm_provider or 'deterministic (no LLM)' }}{% if meta.engine.llm_model %} / {{ meta.engine.llm_model }}{% endif %};
+      similarity: {{ meta.engine.vector_method }}.</li>{% endif %}
+    {% for n in prov.notes %}<li>{{ n }}</li>{% endfor %}
+    {% if ov.spam and ov.spam.total %}<li>{{ ov.spam.total }} items from {{ ov.spam.accounts }} accounts were classified as spam or hashtag
+      hijacking and excluded from narratives and claims (kept for coordination analysis).</li>{% endif %}
+    {% for w in meta.warnings or [] %}<li>{{ w }}</li>{% endfor %}
+  </ul>
+</div>
+</body>
+</html>
