@@ -8,7 +8,7 @@
 param([int]$Port = 0, [switch]$NoBrowser, [switch]$SkipAI, [switch]$CreateShortcut, [switch]$Lan)
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+$env:Path = (Join-Path $root '.tools\node') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
 $Host.UI.RawUI.WindowTitle = "Threadline"
 
 function Step($n, $msg) { Write-Host "[$n] $msg" -ForegroundColor Cyan }

@@ -36,9 +36,9 @@ Every label in the dashboard has an ⓘ explaining what it means and exactly how
 
 | Component | Needed for | Notes |
 |---|---|---|
-| Windows 10/11, macOS or Linux | everything | developed and tested on Windows 11; the one-click launcher is Windows-only |
-| Python **3.9+** to run the installer | installation | the installer brings its own Python 3.12 via [uv](https://docs.astral.sh/uv/); on Windows not even that is needed |
-| Node.js 20+ | building the dashboard once | the installer offers to install it (winget / Homebrew) |
+| Windows 10/11, macOS or Linux | everything | one-click install and launch on all three; developed on Windows 11 |
+| curl or wget (macOS / Linux) | installation | nothing else: the installer brings its own Python 3.12 via [uv](https://docs.astral.sh/uv/) |
+| Node.js 20.19+ | building the dashboard | installed automatically if missing (winget / Homebrew / private copy) |
 | **NVIDIA API key** (free) | AI titles, claim extraction, evidence judging | [build.nvidia.com](https://build.nvidia.com) — default model `nvidia/nemotron-3-ultra-550b-a55b`. Without a key, deterministic methods are used and labelled as such |
 | YouTube Data API v3 key (free) | YouTube collection | Google Cloud console |
 | Telegram API id + hash and a phone number | Telegram collection | [my.telegram.org](https://my.telegram.org); use a dedicated collector account |
@@ -56,21 +56,35 @@ test), the local embedding model, Telegram credentials and login session, the Yo
 
 ## Installation
 
-```bash
-git clone https://github.com/th3hack3rwiz/Threadline.git
-cd Threadline
-python setup.py          # Windows: or just double-click "Install Threadline.cmd"
-```
+One click (or one command) on every system. Python and Node.js do **not** need to be installed first.
+
+| System | Install |
+|---|---|
+| **macOS / Linux** (one line in Terminal; downloads Threadline to `~/Threadline`) | `curl -fsSL https://raw.githubusercontent.com/th3hack3rwiz/Threadline/main/install.sh \| bash` |
+| **macOS** (downloaded copy) | double-click **Install Threadline.command** |
+| **Linux** (downloaded copy) | `./install.sh` |
+| **Windows** (downloaded copy) | double-click **Install Threadline.cmd** |
+| Any system with Python 3.9+ | `python setup.py` |
+
+To get a copy: `git clone https://github.com/th3hack3rwiz/Threadline.git` or **Code → Download ZIP**. On Linux
+without curl, use `wget -qO- <same URL> | bash`.
 
 The installer does everything in one go:
 
-1. installs **uv**, Python 3.12 and all Python packages (pinned in `uv.lock`);
-2. installs Node.js if needed and builds the dashboard;
+1. installs **uv**, Python 3.12 and all Python packages (pinned in `uv.lock`). Your system Python is not touched;
+2. builds the dashboard with Node.js. If Node.js 20.19+ is missing, it uses winget (Windows) or Homebrew (macOS),
+   otherwise a private copy of the official Node.js LTS in `.tools/node` (checksum-verified, no admin rights, nothing
+   installed system-wide);
 3. creates `.env` and asks for your API keys (press Enter to skip any — the demo works without keys);
-4. offers to download the `bge-m3` embedding model if Ollama is installed;
-5. on Windows, creates desktop shortcuts **Threadline** and **Threadline (phone access)**.
+4. checks Ollama and offers the `bge-m3` embedding model (on Linux it also offers to install Ollama);
+5. adds launchers **Threadline** and **Threadline (phone access)**: Windows desktop shortcuts, macOS Desktop
+   launchers, or Linux applications-menu entries.
 
-`python setup.py --yes` runs it without questions. Keys can be added later by editing `.env` (see `.env.example`).
+`--yes` runs it without questions (`curl ... | bash -s -- --yes` for the one-liner). Keys can be added later by
+editing `.env` (see `.env.example`).
+
+> macOS: if a double-clicked `.command` file is blocked as "from an unidentified developer", right-click it →
+> **Open** once, or use the Terminal one-liner.
 
 ![Installer output](docs/screenshots/00_installer.png)
 
@@ -88,9 +102,14 @@ uv run socmint telegram-secure-session   # optional: encrypt the session file at
 
 | | |
 |---|---|
-| Windows | double-click **Start Threadline** (desktop) or `Start Threadline.cmd` — checks the setup, starts the server and opens the browser |
-| macOS / Linux | `uv run socmint serve` and open <http://localhost:8000> |
-| Phone on the same Wi-Fi | **Threadline (phone access)** shortcut (Windows) — prints the address to open on the phone |
+| Windows | double-click **Threadline** (desktop) or `Start Threadline.cmd` |
+| macOS | double-click **Threadline** on the Desktop or `Start Threadline.command` |
+| Linux | **Threadline** in the applications menu, or `./start.sh` |
+| Phone on the same Wi-Fi | **Threadline (phone access)** launcher (or `./start.sh --lan`) — prints the address to open on the phone |
+
+Every launcher checks the setup (re-syncs packages and rebuilds the dashboard when the code changed), starts Ollama
+if it is installed, warns about missing keys, starts the server and opens the browser. If Threadline is already
+running it just opens the browser. Close the window (or press Ctrl+C) to stop it.
 
 The server listens on `127.0.0.1` only (single user, no login).
 

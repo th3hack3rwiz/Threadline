@@ -4,30 +4,43 @@
     python setup.py            # interactive: asks for API keys and before large downloads
     python setup.py --yes      # non-interactive: accept defaults, skip key prompts, download the embedding model
 
-On Windows you can simply double-click "Install Threadline.cmd" (it also works on a machine without Python).
+One click, no Python needed:  Windows "Install Threadline.cmd" | macOS "Install Threadline.command" | Linux ./install.sh
+(or, without a copy:  curl -fsSL https://raw.githubusercontent.com/th3hack3rwiz/Threadline/main/install.sh | bash)
 
 What it does:
   1. installs uv (Python package manager) if missing; uv installs Python 3.12 + all Python dependencies (uv.lock)
-  2. installs the dashboard's Node.js packages and builds the web UI (installs Node.js LTS via winget/brew if missing)
+  2. builds the dashboard with Node.js; if Node 20.19+ is missing it uses winget / Homebrew, otherwise a private copy
+     of the official Node.js LTS in .tools/node (checksum-verified, no admin rights, nothing installed system-wide)
   3. creates .env from .env.example and asks for your API keys (all optional - demo mode needs none)
-  4. checks Ollama and offers to download the bge-m3 embedding model (~1.2 GB; optional, TF-IDF is used without it)
-  5. on Windows, creates desktop shortcuts "Threadline" and "Threadline (phone access)"
+  4. checks Ollama (offers to install it on macOS / Linux) and the bge-m3 embedding model (~1.2 GB; optional,
+     TF-IDF similarity is used without it)
+  5. shortcuts: Windows desktop shortcuts, macOS Desktop launchers, Linux applications-menu entries
+     ("Threadline" and "Threadline (phone access)")
 
 This file is an installer script, not a packaging script: the package itself is defined in pyproject.toml.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
+import tarfile
+import time
+import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 IS_WIN = os.name == "nt"
 IS_MAC = platform.system() == "Darwin"
+NODE_DIR = ROOT / ".tools" / "node"                 # private Node.js (only when no suitable system Node exists)
+NODE_MIN = ((20, 19), (22, 12))                      # Vite 7: Node 20.19+ or 22.12+
 
 
 # ---------------------------------------------------------------------------------------------------- helpers
@@ -50,7 +63,9 @@ def run(cmd: list[str], cwd: Path = ROOT, check: bool = True) -> int:
 
 def refresh_path() -> None:
     """Pick up tools installed during this run (winget / installers update the registry PATH, not ours)."""
-    extra = [Path.home() / ".local" / "bin", Path.home() / ".cargo" / "bin"]
+    extra = [NODE_DIR if IS_WIN else NODE_DIR / "bin", Path.home() / ".local" / "bin", Path.home() / ".cargo" / "bin"]
+    if IS_MAC:
+        extra += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
     if IS_WIN:
         try:
             import winreg
@@ -83,10 +98,20 @@ def ensure_uv() -> list[str]:
     """Command prefix that runs uv."""
     if shutil.which("uv"):
         return ["uv"]
-    say("uv not found - installing it with pip ...", "warn")
+    say("uv not found - installing it ...", "warn")
+    if IS_WIN:
+        run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+             "irm https://astral.sh/uv/install.ps1 | iex"], check=False)
+    elif shutil.which("curl") or shutil.which("wget"):
+        get = "curl -LsSf" if shutil.which("curl") else "wget -qO-"
+        run(["sh", "-c", f"{get} https://astral.sh/uv/install.sh | sh"], check=False)
+    refresh_path()
+    if shutil.which("uv"):
+        return ["uv"]
+    # last resort (may be refused on Linux distributions that protect the system Python, PEP 668)
     if run([sys.executable, "-m", "pip", "install", "--user", "--upgrade", "uv"], check=False) == 0:
         return [sys.executable, "-m", "uv"]
-    say("pip could not install uv. Install it from https://docs.astral.sh/uv/ and run this script again.", "err")
+    say("uv could not be installed. Install it from https://docs.astral.sh/uv/ and run this script again.", "err")
     sys.exit(1)
 
 
@@ -94,24 +119,120 @@ def python_env(uv: list[str]) -> None:
     say("\n1/5  Python 3.12 + dependencies (uv) ...", "step")
     run(uv + ["python", "install", "3.12"])
     run(uv + ["sync"])
+    (ROOT / ".venv" / ".threadline-synced").touch()       # the launchers re-sync only when uv.lock changes later
     say("     Python environment ready (.venv)", "ok")
 
 
+def node_version(npm: str) -> tuple[int, int] | None:
+    node = Path(npm).with_name("node.exe" if IS_WIN else "node")
+    exe = str(node) if node.exists() else shutil.which("node")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=20).stdout.strip()
+        major, minor = out.lstrip("v").split(".")[:2]
+        return int(major), int(minor)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def node_ok(npm: str | None) -> bool:
+    v = node_version(npm) if npm else None
+    if not v:
+        return False
+    return v[0] > NODE_MIN[-1][0] or any(v[0] == major and v[1] >= minor for major, minor in NODE_MIN)
+
+
+def download(url: str, timeout: int = 60) -> bytes:
+    """HTTPS download; falls back to curl / wget when this Python cannot verify certificates on its own."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.read()
+    except Exception as first:
+        for tool in (["curl", "-fsSL", "--max-time", str(timeout)], ["wget", "-qO-", f"--timeout={timeout}"]):
+            if shutil.which(tool[0]):
+                r = subprocess.run(tool + [url], capture_output=True)
+                if r.returncode == 0:
+                    return r.stdout
+        raise first
+
+
+def private_node() -> str | None:
+    """Official Node.js LTS from nodejs.org into .tools/node: checksum-verified, no admin rights, removable."""
+    system = {"Linux": "linux", "Darwin": "darwin", "Windows": "win"}.get(platform.system())
+    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
+    if not system or not arch:
+        say(f"     no official Node.js build for {platform.system()} {platform.machine()}", "warn")
+        return None
+    try:
+        releases = json.loads(download("https://nodejs.org/dist/index.json"))
+        version = next(rel["version"] for rel in releases if rel.get("lts"))          # newest LTS comes first
+        name = f"node-{version}-{system}-{arch}." + ("zip" if IS_WIN else "tar.gz")
+        base = f"https://nodejs.org/dist/{version}/"
+        sums = dict(reversed(line.split()) for line in download(base + "SHASUMS256.txt").decode().splitlines()
+                    if len(line.split()) == 2)
+        if name not in sums:
+            say(f"     nodejs.org has no {name}", "warn")
+            return None
+        say(f"     downloading Node.js {version} ({system}-{arch}) from nodejs.org ...")
+        tools = NODE_DIR.parent
+        tools.mkdir(exist_ok=True)
+        # short folder names: npm's deepest files would exceed Windows' 260-character path limit in a temp dir
+        archive, out = tools / ("_node.zip" if IS_WIN else "_node.tar.gz"), tools / "_x"
+        try:
+            archive.write_bytes(download(base + name, timeout=600))
+            if hashlib.sha256(archive.read_bytes()).hexdigest() != sums[name]:
+                say("     Node.js download failed its checksum - not used", "err")
+                return None
+            shutil.rmtree(out, ignore_errors=True)
+            if IS_WIN:
+                with zipfile.ZipFile(archive) as z:
+                    z.extractall(out)
+            else:
+                with tarfile.open(archive) as t:
+                    if hasattr(tarfile, "data_filter"):
+                        t.extractall(out, filter="data")
+                    else:
+                        t.extractall(out)
+            if NODE_DIR.exists():
+                shutil.rmtree(NODE_DIR)
+            next(out.iterdir()).rename(NODE_DIR)
+        finally:
+            archive.unlink(missing_ok=True)
+            shutil.rmtree(out, ignore_errors=True)
+    except Exception as e:                       # network, disk ... -> the caller explains the manual route
+        say(f"     could not set up Node.js automatically: {e}", "warn")
+        return None
+    refresh_path()
+    npm = NODE_DIR / ("npm.cmd" if IS_WIN else "bin/npm")
+    return str(npm) if npm.exists() else None
+
+
 def ensure_node(assume_yes: bool) -> str:
+    refresh_path()
     npm = shutil.which("npm")
-    if npm:
+    if npm and node_ok(npm):
         return npm
-    say("Node.js (npm) not found - it is needed once, to build the dashboard.", "warn")
-    if ask("Install Node.js LTS now?", True, assume_yes):
-        if IS_WIN and shutil.which("winget"):
-            run(["winget", "install", "--id", "OpenJS.NodeJS.LTS", "-e", "--silent",
-                 "--accept-package-agreements", "--accept-source-agreements"], check=False)
-        elif IS_MAC and shutil.which("brew"):
-            run(["brew", "install", "node"], check=False)
-        refresh_path()
-        npm = shutil.which("npm")
-    if not npm:
-        say("Please install Node.js 20+ from https://nodejs.org and run this script again.", "err")
+    if npm:
+        v = node_version(npm)
+        say(f"Node.js {'.'.join(map(str, v)) if v else '(unknown version)'} is too old for the dashboard build "
+            f"(needs 20.19+ or 22.12+).", "warn")
+    else:
+        say("Node.js (npm) not found - it is needed to build the dashboard.", "warn")
+    if not ask("Set up Node.js LTS now?", True, assume_yes):
+        say("Please install Node.js 22 LTS from https://nodejs.org and run this script again.", "err")
+        sys.exit(1)
+    if IS_WIN and shutil.which("winget"):
+        run(["winget", "install", "--id", "OpenJS.NodeJS.LTS", "-e", "--silent",
+             "--accept-package-agreements", "--accept-source-agreements"], check=False)
+    elif IS_MAC and shutil.which("brew"):
+        run(["brew", "install", "node"], check=False)
+    refresh_path()
+    npm = shutil.which("npm")
+    if not (npm and node_ok(npm)):
+        npm = private_node()
+    if not (npm and node_ok(npm)):
+        say("Please install Node.js 22 LTS from https://nodejs.org and run this script again.", "err")
         sys.exit(1)
     return npm
 
@@ -175,12 +296,32 @@ def local_ai(assume_yes: bool) -> None:
     say("\n4/5  Local embedding model (optional) ...", "step")
     refresh_path()
     ollama = shutil.which("ollama")
+    if not ollama and not IS_WIN and not IS_MAC and shutil.which("curl") and not assume_yes and sys.stdin.isatty():
+        # Linux: the official script installs Ollama as a system service (it asks for your sudo password)
+        if ask("     Ollama (runs the embedding model locally) is not installed. Install it now with the official "
+               "script from ollama.com? (needs sudo)", False, assume_yes):
+            run(["sh", "-c", "curl -fsSL https://ollama.com/install.sh | sh"], check=False)
+            refresh_path()
+            ollama = shutil.which("ollama")
     if not ollama:
         say("     Ollama not found. Threadline will use TF-IDF similarity instead of embeddings.\n"
-            "     For better cross-language narratives install Ollama (https://ollama.com) and run: ollama pull bge-m3",
-            "warn")
+            "     For better cross-language narratives install Ollama (https://ollama.com/download) and run:\n"
+            "     ollama pull bge-m3", "warn")
         return
     listed = subprocess.run([ollama, "list"], capture_output=True, text=True)
+    if listed.returncode and not IS_WIN:
+        # not running: start the server in its own session (it keeps running after this installer ends)
+        mac_app = Path("/Applications/Ollama.app")
+        if IS_MAC and mac_app.exists():
+            subprocess.call(["open", "-g", str(mac_app)])
+        else:
+            subprocess.Popen([ollama, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             stdin=subprocess.DEVNULL, start_new_session=True)
+        for _ in range(30):
+            listed = subprocess.run([ollama, "list"], capture_output=True, text=True)
+            if not listed.returncode:
+                break
+            time.sleep(1)
     if listed.returncode:
         say("     Ollama is installed but not running - start the Ollama app, then run: ollama pull bge-m3", "warn")
         return
@@ -194,12 +335,78 @@ def local_ai(assume_yes: bool) -> None:
 
 def shortcuts(assume_yes: bool) -> None:
     say("\n5/5  Shortcuts ...", "step")
-    if not IS_WIN:
-        say("     Start Threadline with:  uv run socmint serve   then open http://localhost:8000", "ok")
-        return
-    if ask("     Create desktop shortcuts 'Threadline' and 'Threadline (phone access)'?", True, assume_yes):
-        run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-             str(ROOT / "scripts" / "start.ps1"), "-CreateShortcut", "-NoBrowser", "-SkipAI"], check=False)
+    for script in ("install.sh", "start.sh", "Install Threadline.command", "Start Threadline.command"):
+        p = ROOT / script                   # a downloaded zip can lose the executable bit
+        if not IS_WIN and p.exists():
+            p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    if IS_WIN:
+        if ask("     Create desktop shortcuts 'Threadline' and 'Threadline (phone access)'?", True, assume_yes):
+            run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                 str(ROOT / "scripts" / "start.ps1"), "-CreateShortcut", "-NoBrowser", "-SkipAI"], check=False)
+    elif IS_MAC:
+        if ask("     Put 'Threadline' and 'Threadline (phone access)' launchers on the Desktop?", True, assume_yes):
+            mac_launchers()
+    elif ask("     Add 'Threadline' and 'Threadline (phone access)' to the applications menu?", True, assume_yes):
+        linux_launchers()
+
+
+def _sh_quote(s: str) -> str:
+    return "'" + s.replace("'", "'\"'\"'") + "'"
+
+
+def mac_launchers() -> None:
+    """Double-clickable .command files on the Desktop (Terminal opens, close it to stop Threadline)."""
+    desktop = Path.home() / "Desktop"
+    start = _sh_quote(str(ROOT / "start.sh"))
+    try:
+        for name, extra in (("Threadline", ""), ("Threadline (phone access)", " --lan")):
+            f = desktop / f"{name}.command"
+            f.write_text(f"#!/bin/bash\nexec bash {start}{extra}\n", encoding="utf-8")
+            f.chmod(0o755)
+        say(f"     Desktop launchers created in {desktop}", "ok")
+    except OSError as e:   # e.g. Terminal was not allowed to access the Desktop folder
+        say(f"     could not write to {desktop} ({e}). Double-click 'Start Threadline.command' in {ROOT} instead.",
+            "warn")
+
+
+def _desktop_quote(s: str) -> str:
+    """Quote one argument for the Exec= key of a .desktop file (freedesktop Desktop Entry spec)."""
+    for ch in ("\\", '"', "`", "$"):
+        s = s.replace(ch, "\\" + ch)
+    return '"' + s.replace("%", "%%") + '"'
+
+
+def linux_launchers() -> None:
+    """Applications-menu entries (and Desktop icons when a Desktop folder exists) that open a terminal."""
+    apps = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
+    desktop = None
+    try:
+        out = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, timeout=10).stdout.strip()
+        desktop = Path(out) if out and Path(out) != Path.home() and Path(out).is_dir() else None
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if desktop is None and (Path.home() / "Desktop").is_dir():
+        desktop = Path.home() / "Desktop"
+    made = []
+    try:
+        apps.mkdir(parents=True, exist_ok=True)
+        for file, name, extra in (("threadline.desktop", "Threadline", ""),
+                                  ("threadline-lan.desktop", "Threadline (phone access)", " --lan")):
+            entry = ("[Desktop Entry]\nType=Application\nVersion=1.0\n"
+                     f"Name={name}\nComment=Narrative & influence intelligence for Telegram and YouTube\n"
+                     f"Exec=bash {_desktop_quote(str(ROOT / 'start.sh'))}{extra}\n"
+                     f"Path={ROOT}\nIcon={ROOT / 'scripts' / 'threadline.svg'}\n"
+                     "Terminal=true\nCategories=Network;Utility;\n")
+            for folder in [apps] + ([desktop] if desktop else []):
+                f = folder / file
+                f.write_text(entry, encoding="utf-8")
+                f.chmod(0o755)
+                made.append(f)
+                if folder == desktop and shutil.which("gio"):   # GNOME: allow launching without a prompt
+                    subprocess.run(["gio", "set", str(f), "metadata::trusted", "true"], capture_output=True)
+        say("     Created: " + ", ".join(str(f) for f in made), "ok")
+    except OSError as e:
+        say(f"     could not create menu entries ({e}). Start Threadline with: {ROOT / 'start.sh'}", "warn")
 
 
 def main() -> None:
@@ -224,8 +431,12 @@ def main() -> None:
     say("\nDone. Start Threadline:", "ok")
     if IS_WIN:
         say("  double-click 'Start Threadline.cmd' (or the desktop shortcut)  ->  http://localhost:8000")
+    elif IS_MAC:
+        say("  double-click 'Threadline' on the Desktop (or 'Start Threadline.command' here)  ->  http://localhost:8000")
+        say(f"  from a terminal:  {ROOT / 'start.sh'}")
     else:
-        say("  uv run socmint serve    ->  http://localhost:8000")
+        say("  open 'Threadline' from the applications menu, or run:  " + str(ROOT / "start.sh"))
+        say("  ->  http://localhost:8000")
     say("  Try it without any keys:  uv run socmint demo --no-llm   (builds the synthetic demo investigation)")
 
 

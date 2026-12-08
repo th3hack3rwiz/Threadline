@@ -1,0 +1,6 @@
+# Shell scripts must keep LF line endings (a CRLF shebang breaks them on macOS / Linux); cmd files need CRLF.
+*.sh       text eol=lf
+*.command  text eol=lf
+*.cmd      text eol=crlf
+*.ps1      text eol=crlf
+*.png      binary
