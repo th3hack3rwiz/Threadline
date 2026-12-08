@@ -223,7 +223,7 @@ can also be exported one at a time.*
 uv run socmint serve [--port 8000]       # start the web app
 uv run socmint demo --no-llm             # build the synthetic demo investigation (no keys, no internet)
 uv run socmint telegram-status           # check the Telegram login
-uv run pytest                            # 145 tests (no network, no AI calls)
+uv run pytest                            # 147 tests (no network, no AI calls)
 uv run python scripts/eval_demo.py       # score the analysis against the demo's ground truth
 ```
 
