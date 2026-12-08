@@ -41,6 +41,7 @@ IS_WIN = os.name == "nt"
 IS_MAC = platform.system() == "Darwin"
 NODE_DIR = ROOT / ".tools" / "node"                 # private Node.js (only when no suitable system Node exists)
 NODE_MIN = ((20, 19), (22, 12))                      # Vite 7: Node 20.19+ or 22.12+
+NODE_ERRORS: list[str] = []                          # why a Node.js candidate could not run (shown on failure)
 
 
 # ---------------------------------------------------------------------------------------------------- helpers
@@ -63,26 +64,35 @@ def run(cmd: list[str], cwd: Path = ROOT, check: bool = True) -> int:
 
 def refresh_path() -> None:
     """Pick up tools installed during this run (winget / installers update the registry PATH, not ours)."""
-    extra = [NODE_DIR if IS_WIN else NODE_DIR / "bin", Path.home() / ".local" / "bin", Path.home() / ".cargo" / "bin"]
+    # Our private Node.js wins; everything else is only APPENDED, without duplicates: a doubled PATH can exceed
+    # cmd.exe's 8191-character limit, and then npm's scripts cannot find node any more.
+    first = [NODE_DIR if IS_WIN else NODE_DIR / "bin"]
+    later: list = [Path.home() / ".local" / "bin", Path.home() / ".cargo" / "bin"]
     if IS_MAC:
-        extra += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+        later += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
     if IS_WIN:
         try:
             import winreg
-            parts = []
             for hive, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
                               (winreg.HKEY_CURRENT_USER, "Environment")):
                 try:
                     with winreg.OpenKey(hive, key) as k:
-                        parts.append(os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]))
+                        later += os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]).split(os.pathsep)
                 except OSError:
                     pass
-            os.environ["PATH"] = os.pathsep.join(parts + [os.environ.get("PATH", "")])
         except ImportError:
             pass
-        extra += [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs",
+        later += [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs",
                   Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama"]
-    os.environ["PATH"] = os.pathsep.join([str(p) for p in extra if p.exists()] + [os.environ.get("PATH", "")])
+    entries = [str(p) for p in first if p.is_dir()] + os.environ.get("PATH", "").split(os.pathsep)
+    entries += [str(p) for p in later if str(p).strip() and Path(p).is_dir()]
+    merged, seen = [], set()
+    for p in entries:
+        key = os.path.normcase(os.path.normpath(p)).rstrip("\\/") if p.strip() else ""
+        if key and key not in seen:
+            seen.add(key)
+            merged.append(p)
+    os.environ["PATH"] = os.pathsep.join(merged)
 
 
 def ask(question: str, default: bool, assume_yes: bool) -> bool:
@@ -129,10 +139,12 @@ def node_version(npm: str) -> tuple[int, int] | None:
     if not exe:
         return None
     try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=20).stdout.strip()
-        major, minor = out.lstrip("v").split(".")[:2]
+        r = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=20)
+        major, minor = r.stdout.strip().lstrip("v").split(".")[:2]
         return int(major), int(minor)
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        detail = (r.stderr.strip() if "r" in locals() and r.stderr else "") or str(e)
+        NODE_ERRORS.append(f"{exe}: {detail}")
         return None
 
 
@@ -232,6 +244,8 @@ def ensure_node(assume_yes: bool) -> str:
     if not (npm and node_ok(npm)):
         npm = private_node()
     if not (npm and node_ok(npm)):
+        for err in NODE_ERRORS[-3:]:
+            say(f"     {err}", "warn")
         say("Please install Node.js 22 LTS from https://nodejs.org and run this script again.", "err")
         sys.exit(1)
     return npm
