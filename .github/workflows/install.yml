@@ -1,0 +1,126 @@
+# Installs Threadline the way a new user would, on Linux, macOS and Windows, then starts it and builds the demo.
+name: Install & start
+
+on:
+  push:
+    paths:
+      - install.sh
+      - start.sh
+      - setup.py
+      - "*.command"
+      - "*.cmd"
+      - scripts/launch.py
+      - scripts/start.ps1
+      - pyproject.toml
+      - uv.lock
+      - web/package.json
+      - web/package-lock.json
+      - .github/workflows/install.yml
+  workflow_dispatch:
+
+env:
+  # the one-liner downloads this commit's branch instead of main
+  THREADLINE_BRANCH: ${{ github.ref_name }}
+  RAW: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}
+
+jobs:
+  fresh-ubuntu:
+    # a bare Ubuntu 24.04: no curl, git, Python or Node.js - only wget, like a fresh desktop install
+    name: Fresh Ubuntu (one-liner, wget only)
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    timeout-minutes: 30
+    steps:
+      - name: Prepare a bare system
+        run: apt-get update -qq && apt-get install -y -qq wget ca-certificates xz-utils >/dev/null
+      - name: One-liner install
+        run: wget -qO- "$RAW/install.sh" | bash -s -- --yes --skip-ai
+      - name: Checks
+        run: |
+          cd ~/Threadline
+          test -x .tools/node/bin/node                 # private Node.js was used (no system Node here)
+          test -f web/dist/index.html
+          test -f .env
+          test -f ~/.local/share/applications/threadline.desktop
+          grep -q '^Exec=bash "' ~/.local/share/applications/threadline.desktop
+      - name: Start and open the dashboard
+        run: |
+          cd ~/Threadline
+          ./start.sh --no-browser --skip-ai > server.log 2>&1 &
+          .venv/bin/python - <<'EOF'
+          import time, urllib.request
+          for _ in range(90):
+              try:
+                  page = urllib.request.urlopen("http://127.0.0.1:8000/", timeout=3).read().decode()
+                  assert "Threadline" in page
+                  print("dashboard is up"); break
+              except Exception:
+                  time.sleep(1)
+          else:
+              raise SystemExit("dashboard did not start")
+          EOF
+          ./start.sh --no-browser | tee second.log      # second start only reports "already running"
+          grep -q "already running" second.log
+      - name: Build the demo investigation
+        run: cd ~/Threadline && .venv/bin/python -m socmint.cli demo --no-llm
+      - name: Server log
+        if: always()
+        run: cat ~/Threadline/server.log || true
+
+  unix:
+    name: ${{ matrix.os }} (one-liner, system tools)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: One-liner install
+        run: curl -fsSL "$RAW/install.sh" | bash -s -- --yes --skip-ai
+      - name: Checks
+        run: |
+          cd ~/Threadline
+          test -f web/dist/index.html
+          test -f .env
+          test -x start.sh
+          if [ "$RUNNER_OS" = macOS ]; then test -x ~/Desktop/Threadline.command; cat ~/Desktop/Threadline.command; fi
+          if [ "$RUNNER_OS" = Linux ]; then cat ~/.local/share/applications/threadline.desktop; fi
+      - name: Start and open the dashboard
+        run: |
+          cd ~/Threadline
+          ./start.sh --no-browser --skip-ai > server.log 2>&1 &
+          for i in $(seq 90); do curl -fs http://127.0.0.1:8000/ | grep -q Threadline && break; sleep 1; done
+          curl -fs http://127.0.0.1:8000/ | grep -q Threadline
+          curl -fs http://127.0.0.1:8000/api/system/status
+      - name: Build the demo investigation
+        run: cd ~/Threadline && .venv/bin/python -m socmint.cli demo --no-llm
+      - name: Server log
+        if: always()
+        run: cat ~/Threadline/server.log || true
+
+  windows:
+    name: Windows (Install Threadline.cmd)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        shell: cmd
+        run: call "Install Threadline.cmd" --yes --skip-ai
+      - name: Checks
+        shell: pwsh
+        run: |
+          if (-not (Test-Path web\dist\index.html)) { throw "dashboard not built" }
+          if (-not (Test-Path .env)) { throw ".env missing" }
+          if (-not (Test-Path .venv\Scripts\python.exe)) { throw "venv missing" }
+      - name: Start and open the dashboard
+        shell: pwsh
+        run: |
+          Start-Process .venv\Scripts\python.exe -ArgumentList "-m","socmint.cli","serve","--port","8000" -RedirectStandardOutput server.log -RedirectStandardError server.err
+          for ($i = 0; $i -lt 90; $i++) {
+            try { $p = Invoke-WebRequest http://127.0.0.1:8000/ -UseBasicParsing -TimeoutSec 3; if ($p.Content -match "Threadline") { "dashboard is up"; break } } catch { Start-Sleep 1 }
+          }
+          if ($p.Content -notmatch "Threadline") { throw "dashboard did not start" }
+      - name: Build the demo investigation
+        run: .venv\Scripts\python.exe -m socmint.cli demo --no-llm
