@@ -160,7 +160,7 @@ function NarrDetail({ nid }: { nid: number }) {
   );
 }
 
-const BUCKET_TONE: Record<string, string> = { misleading: "critical", pushback: "good", supported: "good", partly: "partly", unverified: "neutral", opinion: "muted", none: "muted", offtopic: "muted" };
+const BUCKET_TONE: Record<string, string> = { misleading: "critical", pushback: "good", supported: "good", partly: "partly", unverified: "neutral", opinion: "muted", none: "muted", side: "muted", offtopic: "muted" };
 
 export function AssessmentTag({ a }: { a: NarrativeAssessment }) {
   return <span className={`tag bucket bucket-${a.bucket}`} title={a.summary}>{a.label}<InfoTip k={`bucket.${a.bucket}`} /></span>;

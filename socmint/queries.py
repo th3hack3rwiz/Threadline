@@ -171,8 +171,13 @@ def fact_check_selection(conn, inv_id: int):
     off = conn.execute("SELECT json_extract(analysis_meta, '$.claims.selection.off_topic') FROM investigations "
                        "WHERE id=?", (inv_id,)).fetchone()
     off = json.loads(off[0]) if off and off[0] else {}
-    # "off_topic:<reason>" when the judge found the narrative unrelated to the topic (no claims extracted)
+    side = conn.execute("SELECT json_extract(analysis_meta, '$.claims.selection.side_discussion') FROM investigations "
+                        "WHERE id=?", (inv_id,)).fetchone()
+    side = json.loads(side[0]) if side and side[0] else {}
+    # "off_topic:<reason>" (older runs: spam kept in the results) / "side:<reason>" (not about the topic: kept,
+    # not fact-checked)
     return lambda nid: (f"off_topic:{off[str(nid)]}" if str(nid) in off
+                        else f"side:{side[str(nid)]}" if str(nid) in side
                         else (nid in ids) if ids is not None else None)
 
 

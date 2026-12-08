@@ -577,22 +577,33 @@ ACCUSATION = re.compile(r"\b(spy|spies|spied|spying|spymaster|espionage|double a
 NAMED = re.compile(r"\b[A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)+\b|\b[A-Z]{2,}\b")   # a proper name or an acronym
 
 
-class OffTopic(BaseModel):
+class Focus(BaseModel):
     number: int
+    label: Literal["about", "side", "spam"]
     reason: str = Field(max_length=200)
 
 
-class OffTopicList(BaseModel):
-    off_topic: list[OffTopic]
+class FocusList(BaseModel):
+    groups: list[Focus]
 
 
-RELEVANCE_SYSTEM = """You find SPAM among groups of social-media posts collected with some search terms.
-NAMES lists the search terms. A narrative is RELATED (do not list it) when its posts are about any of these names in
-any language or spelling, or about organisations, companies, family members, colleagues or events connected with
-them - in any respect: work, company, shares, private life, rumours, conspiracy theories, jokes, reactions.
-List ONLY narratives that have nothing to do with these names and merely carry a search term as a hashtag or
-keyword: adverts, crypto tickers, unrelated propaganda or news about other matters. When unsure, do not list it.
-Answer JSON {"off_topic": [{"number": n, "reason": "<short reason>"}]}; an empty list if none."""
+FOCUS_SYSTEM = """You sort groups of social-media posts that were collected with some search terms (NAMES).
+Give every numbered group one label:
+"about" - the posts discuss any of the NAMES or the matter they stand for, in any language or spelling: the event
+  itself, the people, companies and organisations involved, victims, consequences, the response and defences, debate,
+  rumours, jokes and reactions. A comment under a video about the matter that reacts to it is "about", even when it
+  does not repeat the name.
+"side" - the posts mainly discuss OTHER people, companies or news stories, and the NAMES appear only in passing: for
+  example a news round-up covering many stories, or comments about something else entirely.
+"spam" - adverts, crypto price lists, unrelated propaganda or announcements that merely carry a search term as a
+  hashtag or keyword.
+When unsure, answer "about". Answer JSON {"groups": [{"number": n, "label": "about" | "side" | "spam",
+"reason": "<short reason>"}]} with one entry per group."""
+
+FOCUS_SHARE = 0.5    # narratives where fewer posts than this name the topic in their text are asked about their focus
+# a narrative title that itself says it is not about the topic ("... unrelated to ARTEX")
+UNRELATED_TITLE = re.compile(r"\b(unrelated to|not related to|not about|no mention of|without mention(?:ing)? of|"
+                             r"nothing to do with)\b", re.I)
 
 
 def topic_text(inv: dict) -> str:
@@ -604,35 +615,63 @@ def topic_text(inv: dict) -> str:
     return ", ".join(dict.fromkeys(n for n in names if n.strip())) or (inv.get("name") or "")
 
 
-def off_topic_narratives(narratives: list[dict], corpus: Corpus, llm: LLMGateway | None) -> dict[int, str]:
-    """{narrative id: reason} for narratives the judge finds unrelated to the investigation topic (hashtag spam the
-    deterministic filter could not catch). Batches of 10; no judge -> nothing is excluded."""
+def topic_mention_share(conn, nid: int, corpus: Corpus) -> float:
+    """Share of the narrative's posts that name the topic in their text (hashtags do not count)."""
+    from .quality import _body, _mentions, topic_tokens
+    toks = topic_tokens(corpus.inv.get("topic") or {})
+    ids = [r[0] for r in conn.execute("SELECT item_id FROM narrative_items WHERE narrative_id=?", (nid,))]
+    texts = [t for t in (corpus.all_texts.get(i) or corpus.texts.get(i) or "" for i in ids) if t]
+    return sum(1 for t in texts if _mentions(_body(t), toks)) / len(texts) if texts else 0.0
+
+
+def title_says_unrelated(title: str, inv: dict) -> bool:
+    """The narrative's own title says it is not about the topic ("Posts discuss X and Y unrelated to ARTEX")."""
+    from .quality import _mentions, topic_tokens
+    m = UNRELATED_TITLE.search(title or "")
+    return bool(m) and _mentions(title[m.start():], topic_tokens(inv.get("topic") or {}))
+
+
+def _video_context(conn, item_id: int) -> str:
+    """Title of the video a comment / reply was posted under (the comment reacts to it)."""
+    r = conn.execute("""SELECT coalesce(gp.title, p.title) FROM items i JOIN items p ON p.id = i.parent_item_id
+                        LEFT JOIN items gp ON gp.id = p.parent_item_id WHERE i.id=?""", (item_id,)).fetchone()
+    return (r[0] or "").strip() if r else ""
+
+
+def narrative_focus(conn, narratives: list[dict], corpus: Corpus, llm: LLMGateway | None) -> dict[int, tuple[str, str]]:
+    """{narrative id: ("side" | "spam", reason)} for narratives that are not about the investigation topic.
+    Only narratives where fewer than FOCUS_SHARE of the posts name the topic in their text are asked (a reaction or a
+    news round-up can match the search without being about it). Comments are shown with the title of the video they
+    were posted under. Batches of 8; no judge -> nothing."""
     if llm is None or not llm.can_judge:
         return {}
     topic = topic_text(corpus.inv)
-    from .quality import _body, _mentions, topic_tokens
-    toks = topic_tokens(corpus.inv.get("topic") or {})
-    # a narrative whose posts name a topic person/term in their TEXT (not only in a hashtag) is never spam-checked
-    cands = [n for n in narratives
-             if not any(_mentions(_body(corpus.texts.get(r, "")), toks) for r in n["representative_ids"][:6])]
-    out: dict[int, str] = {}
+    cands = [n for n in narratives if topic_mention_share(conn, n["id"], corpus) < FOCUS_SHARE]
+    out: dict[int, tuple[str, str]] = {}
     from ..parallel import pmap
-    batches = [cands[b:b + 10] for b in range(0, len(cands), 10)]
+    batches = [cands[b:b + 8] for b in range(0, len(cands), 8)]
+
+    def block(k: int, nar: dict) -> str:
+        reps = nar["representative_ids"]
+        if isinstance(reps, str):
+            reps = json.loads(reps or "[]")
+        posts = []
+        for r in [r for r in reps if r in corpus.texts][:4]:
+            video = _video_context(conn, r)
+            text = corpus.texts[r][:240].replace("\n", " ")
+            posts.append(f'(comment under the video "{video[:120]}") {text}' if video else text)
+        return f"[{k + 1}] TITLE: {nar.get('title') or ''}\n    POSTS: " + " || ".join(posts)
 
     def ask(batch: list[dict]):
-        blocks = []
-        for k, nar in enumerate(batch):
-            reps = [r for r in nar["representative_ids"] if r in corpus.texts][:2]
-            posts = " || ".join(corpus.texts[r][:260].replace("\n", " ") for r in reps)
-            blocks.append(f"[{k + 1}] TITLE: {nar.get('title') or ''}\n    POSTS: {posts}")
-        return llm.structured("narrative_relevance", RELEVANCE_SYSTEM, f"NAMES: {topic}\n\nNARRATIVES:\n" + "\n".join(blocks),
-                              OffTopicList, max_tokens=400)
+        return llm.structured("narrative_focus", FOCUS_SYSTEM,
+                              f"NAMES: {topic}\n\nGROUPS:\n" + "\n".join(block(k, n) for k, n in enumerate(batch)),
+                              FocusList, max_tokens=700)
     for batch, v in zip(batches, pmap(ask, batches)):
         if v is None:
             continue
-        for o in v.off_topic:
-            if 1 <= o.number <= len(batch):
-                out[batch[o.number - 1]["id"]] = o.reason.strip()
+        for g in v.groups:
+            if 1 <= g.number <= len(batch) and g.label in ("side", "spam"):
+                out[batch[g.number - 1]["id"]] = (g.label, g.reason.strip())
     return out
 
 
@@ -691,13 +730,15 @@ def influence_scores(allrows: list[dict]) -> dict[int, float]:
     return {r["id"]: 0.5 * (r["size"] or 0) / tot_n + 0.5 * (r.get("engagement") or 0) / tot_e for r in allrows}
 
 
-def select_narratives(conn: sqlite3.Connection, inv: dict) -> tuple[list[dict], dict]:
+def select_narratives(conn: sqlite3.Connection, inv: dict, exclude=()) -> tuple[list[dict], dict]:
     """Narratives to extract claims from, largest first, and how they were chosen. Size = what is talked about the
-    most (user, 2026-12-08: engagement ranking removed - one viral video should not outrank what most posts say)."""
+    most (user, 2026-12-08: engagement ranking removed - one viral video should not outrank what most posts say).
+    exclude: side discussions (not about the topic) - never fact-checked, not counted in the coverage."""
     opts = inv.get("options") or {}
     coverage = float(opts.get("claim_coverage", COVERAGE))
     allrows = rows(conn, "SELECT id, title, representative_ids, size, engagement, platforms FROM narratives "
                          "WHERE investigation_id=? ORDER BY size DESC, id", (inv["id"],))
+    allrows = [r for r in allrows if r["id"] not in set(exclude)]
     total = sum(r["size"] or 0 for r in allrows) or 1
     total_e = sum(r["engagement"] or 0 for r in allrows)
     chosen, acc, acc_e = [], 0, 0
@@ -1645,22 +1686,27 @@ def _run(conn, corpus: Corpus, llm: LLMGateway | None, progress) -> dict:
     use_llm = llm is not None and llm.provider is not None
     judge = llm is not None and llm.can_judge          # evidence judging by the AI model
     removed: dict[int, dict] = {}
-    kept_judged: dict[str, str] = {}
+    side: dict[str, str] = {}
     if judge:
         # every narrative, not only the fact-checked ones: off-topic spam is removed from all results
         progress(0.0, "Checking narratives are on topic")
         alln = rows(conn, "SELECT id, title, representative_ids, size FROM narratives WHERE investigation_id=?",
                     (inv["id"],))
-        judged = off_topic_narratives(alln, corpus, llm)
+        judged = narrative_focus(conn, alln, corpus, llm)
+        spam = {k: reason for k, (label, reason) in judged.items() if label == "spam"}
         # Removal is final, so the AI's judgement alone is not enough: the posts must also show hashtag hijacking.
         # (Artex test: the AI also called "comments distrusting digital security" and "AI agents accelerate
         # cyberattacks" unrelated - real discussion around the topic, which stays.)
-        share = {nid: hashtag_carried_share(conn, nid, corpus) for nid in judged}
-        removed = remove_off_topic(conn, corpus, {k: v for k, v in judged.items() if share[k] >= HIJACK_SHARE}, alln)
-        kept_judged = {str(k): v for k, v in judged.items() if share[k] < HIJACK_SHARE}
-    narratives, selection = select_narratives(conn, inv)
-    if judge and kept_judged:
-        selection["off_topic_kept"] = kept_judged       # AI said unrelated, but no hashtag hijacking: kept, checked
+        share = {nid: hashtag_carried_share(conn, nid, corpus) for nid in spam}
+        removed = remove_off_topic(conn, corpus, {k: v for k, v in spam.items() if share[k] >= HIJACK_SHARE}, alln)
+        # side discussions (and "spam" without hijacking) stay visible but are not fact-checked
+        side = {str(k): reason for k, (label, reason) in judged.items() if k not in removed}
+    for n in rows(conn, "SELECT id, title FROM narratives WHERE investigation_id=?", (inv["id"],)):
+        if str(n["id"]) not in side and title_says_unrelated(n["title"], inv):
+            side[str(n["id"])] = "the narrative's own title says it is unrelated to the investigation topic"
+    narratives, selection = select_narratives(conn, inv, exclude={int(k) for k in side})
+    if side:
+        selection["side_discussion"] = side
     if removed:
         selection["off_topic"] = {str(k): v["reason"] for k, v in removed.items()}
         selection["off_topic_removed"] = {"narratives": len(removed), "posts": sum(v["posts"] for v in removed.values()),

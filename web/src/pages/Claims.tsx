@@ -7,7 +7,7 @@ import { Empty, ErrorBox, Info, InfoTip, Loading, VerdictPill, fmtTime, useAsync
 import { VERDICT, VERDICT_ORDER } from "../theme";
 import { AssessmentTag } from "./Narratives";
 
-const BUCKET_ORDER = ["misleading", "pushback", "unverified", "partly", "supported", "opinion", "none", "offtopic"];
+const BUCKET_ORDER = ["misleading", "pushback", "unverified", "partly", "supported", "opinion", "none", "side", "offtopic"];
 
 export default function Claims() {
   const { inv, version } = useInv();

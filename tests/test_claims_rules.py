@@ -492,23 +492,65 @@ def test_related_reports_are_named_not_called_nothing_found():
     assert v == "Insufficient Information" and "Reuters" in x and "no document" not in x
 
 
-def test_off_topic_narratives_are_dropped_by_judge_only():
-    from socmint.analysis.claims import off_topic_narratives
+def test_narrative_focus_asks_only_low_mention_narratives():
+    import sqlite3
+    from socmint.analysis.claims import narrative_focus
+
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""CREATE TABLE narrative_items (narrative_id INT, item_id INT);
+        CREATE TABLE items (id INT, parent_item_id INT, title TEXT);
+        INSERT INTO narrative_items VALUES (10, 1), (11, 2), (12, 3), (12, 4), (12, 5);
+        INSERT INTO items VALUES (1, NULL, NULL), (2, NULL, NULL), (3, 9, NULL), (4, 9, NULL), (5, NULL, NULL),
+                                 (9, NULL, 'FBI warns about the ARTEX AI hacking tool');""")
 
     class Corp:
-        inv = {"topic": {"entities": ["Jensen Huang"], "hashtags": ["JensenHuang"]}}
-        texts = {1: "海关通报缉毒战果 #JensenHuang", 2: "Jensen Huang returns as CEO"}
+        inv = {"topic": {"keywords": ["Artex AI"]}}
+        texts = {1: "海关通报缉毒战果 #ArtexAI", 2: "ARTEX AI consoles exposed online",
+                 3: "Trump sold the chips to China", 4: "Nvidia chips went to China", 5: "Weekly news: Nvidia, ARTEX, NHS"}
+        all_texts = texts
+
+    asked = []
 
     class Judge:
         can_judge = True
-        last_model = "fake"
         def structured(self, task, system, user, schema, **kw):
-            assert task == "narrative_relevance" and "Return" not in user   # text mentions the topic: never asked
-            return schema(off_topic=[{"number": 1, "reason": "unrelated propaganda"}])
+            assert task == "narrative_focus"
+            asked.append(user)
+            return schema(groups=[{"number": 1, "label": "spam", "reason": "police notices"},
+                                  {"number": 2, "label": "side", "reason": "about Nvidia chips"}])
 
-    nars = [{"id": 10, "title": "Spam", "representative_ids": [1]}, {"id": 11, "title": "Return", "representative_ids": [2]}]
-    assert off_topic_narratives(nars, Corp(), Judge()) == {10: "unrelated propaganda"}
-    assert off_topic_narratives(nars, Corp(), None) == {}
+    nars = [{"id": 10, "title": "Police", "representative_ids": [1]},
+            {"id": 11, "title": "Consoles", "representative_ids": [2]},
+            {"id": 12, "title": "Chips", "representative_ids": [3, 4, 5]}]
+    assert narrative_focus(conn, nars, Corp(), Judge()) == {10: ("spam", "police notices"),
+                                                            12: ("side", "about Nvidia chips")}
+    assert "Consoles" not in asked[0]                        # every post names the topic: never asked
+    assert 'comment under the video "FBI warns about the ARTEX AI hacking tool"' in asked[0]
+    assert narrative_focus(conn, nars, Corp(), None) == {}
+
+
+def test_title_that_says_unrelated_is_side_discussion():
+    from socmint.analysis.claims import title_says_unrelated
+    inv = {"topic": {"keywords": ["Artex AI"]}}
+    assert title_says_unrelated("Social media posts discuss Jensen Huang and Trump unrelated to ARTEX", inv)
+    assert not title_says_unrelated("ARTEX AI is not related to state actors, researchers say", inv)  # topic before
+    assert not title_says_unrelated("FBI warns ARTEX AI tool enables cyber intrusions", inv)
+    assert not title_says_unrelated("Posts unrelated to the weather", inv)       # names another subject
+
+
+def test_side_discussion_bucket_and_selection():
+    import sqlite3
+    from socmint.analysis.assessment import narrative_assessment
+    from socmint.analysis.claims import select_narratives
+    a = narrative_assessment([], "side:a news round-up about Nvidia")
+    assert a["bucket"] == "side" and "Nvidia" in a["summary"] and "Not fact-checked" in a["summary"]
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""CREATE TABLE narratives (id INT, investigation_id INT, title TEXT, representative_ids TEXT,
+        size INT, engagement INT, platforms TEXT);
+        INSERT INTO narratives VALUES (1, 9, 'a', '[]', 50, 0, '{}'), (2, 9, 'b', '[]', 40, 0, '{}');""")
+    chosen, info = select_narratives(conn, {"id": 9}, exclude={2})
+    assert [r["id"] for r in chosen] == [1] and info["narratives_total"] == 1
 
 
 def test_off_topic_bucket():

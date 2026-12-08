@@ -29,7 +29,7 @@ T = TypeVar("T", bound=BaseModel)
 
 # evidence-judging tasks: temperature 0 (writing tasks such as titles and claim extraction use 0.3)
 JUDGE_TASKS = {"factcheck_match", "news_stance", "stance", "claim_checkability", "allegation_match",
-               "narrative_relevance", "post_conflict", "narrative_stance"}
+               "narrative_relevance", "narrative_focus", "post_conflict", "narrative_stance"}
 
 
 class LLMGateway:

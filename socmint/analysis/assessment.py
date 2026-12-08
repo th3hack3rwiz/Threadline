@@ -33,6 +33,7 @@ BUCKETS = {
     "opinion": {"label": "Opinion and reaction", "tone": "muted"},
     "none": {"label": "Not assessed", "tone": "muted"},
     "offtopic": {"label": "Off-topic / spam", "tone": "muted"},
+    "side": {"label": "Side discussion (not about the topic)", "tone": "muted"},
 }
 
 VERDICT_RANK = {"Contradicted": 0, "Potentially Misleading": 1, "Supported": 2, "Unverified": 3,
@@ -109,6 +110,13 @@ def narrative_assessment(claims: list[dict], checked: bool | None = None, title:
                             "investigation topic" + (f" ({reason.rstrip('.')})" if reason else "") +
                             ". They carry the topic's hashtag or keyword but are not about it, so no claims were "
                             "extracted or fact-checked."), "points": []}
+    if isinstance(checked, str) and checked.startswith("side"):
+        reason = checked.split(":", 1)[1] if ":" in checked else ""
+        return {**BUCKETS["side"], "bucket": "side", "counts": {},
+                "summary": ("Not fact-checked: these posts are mainly about other matters, and the investigation topic "
+                            "appears only in passing" + (f" ({reason.rstrip('.')})" if reason else "") +
+                            ". They were collected by the search and stay in the results as context, but their claims "
+                            "are not part of this investigation's fact-check."), "points": []}
     if not claims:
         if checked is False:
             why = ("Not assessed: this narrative was not in the fact-check selection. Claims are checked for "

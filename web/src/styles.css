@@ -335,7 +335,7 @@ button.stat-link { display: flex; flex-direction: column; align-items: stretch; 
 .bucket-pushback { background: #eef0fb; border-color: #a9a3e0; color: #23188D; }
 .bucket-partly { background: #f0fdf4; border-color: #b7e4c7; border-style: dashed; color: var(--good-ink); }
 .bucket-unverified { background: #f9fafb; border-color: #d0d5dd; color: #344054; }
-.bucket-opinion, .bucket-none, .bucket-offtopic { background: #f2f4f7; border-color: #e4e7ec; color: #475467; font-weight: 500; }
+.bucket-opinion, .bucket-none, .bucket-side, .bucket-offtopic { background: #f2f4f7; border-color: #e4e7ec; color: #475467; font-weight: 500; }
 .assess-card { border-left: 4px solid #d0d5dd; }
 .assess-card.tone-critical { border-left-color: var(--critical); } .assess-card.tone-good { border-left-color: var(--good); }
 .assess-card.tone-partly { border-left-color: #75e0a7; }
