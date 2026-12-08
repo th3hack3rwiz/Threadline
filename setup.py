@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -220,6 +221,45 @@ def private_node() -> str | None:
     return str(npm) if npm.exists() else None
 
 
+# system packages that provide a shared library Node.js needs (minimal Linux installs and containers lack libatomic)
+LIB_PACKAGES = {
+    "apt-get": {"libatomic.so": "libatomic1", "libstdc++.so": "libstdc++6", "libgcc_s.so": "libgcc-s1"},
+    "dnf": {"libatomic.so": "libatomic", "libstdc++.so": "libstdc++", "libgcc_s.so": "libgcc"},
+    "yum": {"libatomic.so": "libatomic", "libstdc++.so": "libstdc++", "libgcc_s.so": "libgcc"},
+    "zypper": {"libatomic.so": "libatomic1", "libstdc++.so": "libstdc++6", "libgcc_s.so": "libgcc_s1"},
+    "pacman": {"libatomic.so": "gcc-libs", "libstdc++.so": "gcc-libs", "libgcc_s.so": "gcc-libs"},
+}
+
+
+def install_missing_libs(assume_yes: bool) -> bool:
+    """Linux: Node.js failed with 'error while loading shared libraries: X' -> install X's package. True if done."""
+    if IS_WIN or IS_MAC or not NODE_ERRORS:
+        return False
+    missing = sorted(set(re.findall(r"(lib[\w+-]+\.so)[.\d]*: cannot open shared object", NODE_ERRORS[-1])))
+    manager = next((m for m in LIB_PACKAGES if shutil.which(m)), None)
+    if not missing or not manager:
+        return False
+    packages = sorted({LIB_PACKAGES[manager].get(lib, "") for lib in missing} - {""})
+    if not packages:
+        return False
+    root = hasattr(os, "geteuid") and os.geteuid() == 0
+    prefix = [] if root else (["sudo"] if shutil.which("sudo") else None)
+    install = {"apt-get": ["apt-get", "install", "-y"], "dnf": ["dnf", "install", "-y"], "yum": ["yum", "install", "-y"],
+               "zypper": ["zypper", "--non-interactive", "install"], "pacman": ["pacman", "-S", "--noconfirm"]}[manager]
+    command = " ".join(["sudo"] * (not root) + install + packages)
+    say(f"     Node.js needs {', '.join(missing)} (system package {', '.join(packages)}).", "warn")
+    # without a terminal, sudo could not ask for a password: only root installs automatically then
+    if prefix is None or not (root or sys.stdin.isatty()) or not ask(f"     Install it now ({command})?", True,
+                                                                      assume_yes and root):
+        say(f"     Install it with:  {command}   then run this installer again.", "warn")
+        return False
+    if manager == "apt-get":
+        run(prefix + ["apt-get", "update", "-qq"], check=False)
+    run(prefix + install + packages, check=False)
+    NODE_ERRORS.clear()
+    return True
+
+
 def ensure_node(assume_yes: bool) -> str:
     refresh_path()
     npm = shutil.which("npm")
@@ -243,6 +283,8 @@ def ensure_node(assume_yes: bool) -> str:
     npm = shutil.which("npm")
     if not (npm and node_ok(npm)):
         npm = private_node()
+    if npm and not node_ok(npm) and install_missing_libs(assume_yes):
+        npm = npm if node_ok(npm) else None
     if not (npm and node_ok(npm)):
         for err in NODE_ERRORS[-3:]:
             say(f"     {err}", "warn")
