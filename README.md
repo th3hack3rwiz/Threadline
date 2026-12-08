@@ -3,6 +3,8 @@
 **Narrative & influence intelligence for Telegram and YouTube.**
 *Follow every narrative to its first thread.*
 
+[![Install & start on macOS, Linux and Windows](https://github.com/th3hack3rwiz/Threadline/actions/workflows/install.yml/badge.svg)](https://github.com/th3hack3rwiz/Threadline/actions/workflows/install.yml)
+
 ![Threadline investigation overview](docs/screenshots/01_overview.png)
 *Investigation overview for a month of real Telegram and YouTube content about one news story: 16,000 items
 collected, 1,300 spam/hashtag-hijacking items filtered out, 111 narratives found, 87 claims fact-checked
@@ -54,9 +56,13 @@ test), the local embedding model, Telegram credentials and login session, the Yo
 
 ---
 
-## Installation
+## Installation and getting started
 
-One click (or one command) on every system. Python and Node.js do **not** need to be installed first.
+One click (or one command) on Windows, macOS and Linux. Python and Node.js do **not** need to be installed first.
+Every change to the installer is tested automatically on GitHub's macOS, Ubuntu and Windows machines and on a bare
+Ubuntu container (install → start → build the demo).
+
+### Step 1 — Install
 
 | System | Install |
 |---|---|
@@ -74,31 +80,48 @@ The installer does everything in one go:
 1. installs **uv**, Python 3.12 and all Python packages (pinned in `uv.lock`). Your system Python is not touched;
 2. builds the dashboard with Node.js. If Node.js 20.19+ is missing, it uses winget (Windows) or Homebrew (macOS),
    otherwise a private copy of the official Node.js LTS in `.tools/node` (checksum-verified, no admin rights, nothing
-   installed system-wide);
+   installed system-wide; on minimal Linux systems it also installs the small `libatomic` library Node.js needs);
 3. creates `.env` and asks for your API keys (press Enter to skip any — the demo works without keys);
 4. checks Ollama and offers the `bge-m3` embedding model (on Linux it also offers to install Ollama);
 5. adds launchers **Threadline** and **Threadline (phone access)**: Windows desktop shortcuts, macOS Desktop
    launchers, or Linux applications-menu entries.
 
-`--yes` runs it without questions (`curl ... | bash -s -- --yes` for the one-liner). Keys can be added later by
-editing `.env` (see `.env.example`).
+![Installer on macOS](docs/screenshots/00a_install_macos_linux.png)
+
+*The one-line install on macOS (real output from GitHub's macOS test machine; Linux looks the same, with
+applications-menu entries in step 5). This run used `--yes --skip-ai` (no questions, no embedding model), so step 4
+is skipped and `.env` is created without keys; without those options the installer asks for each key and offers the
+embedding model. Package lists and build output are trimmed in this picture.*
+
+![Installer on Windows](docs/screenshots/00b_install_windows.png)
+
+*The same installer on Windows, here as `python setup.py --yes` (double-clicking `Install Threadline.cmd` runs
+the same script): Python packages, dashboard build, existing `.env` kept, embedding model found, desktop shortcuts
+created.*
 
 > macOS: if a double-clicked `.command` file is blocked as "from an unidentified developer", right-click it →
 > **Open** once, or use the Terminal one-liner.
 
-![Installer output](docs/screenshots/00_installer.png)
+### Step 2 — Add your keys (optional)
 
-*A complete run of the installer (`python setup.py --yes`) on Windows. Steps 1–5 each report what they did;
-long build output is trimmed in this picture.*
+The installer asks for them; you can also add or change them later in `.env` (see `.env.example`). Without any key
+the synthetic demo and every deterministic method still work.
 
-To collect from Telegram, log the collector account in once:
+| Key | Unlocks |
+|---|---|
+| `NVIDIA_API_KEY` ([build.nvidia.com](https://build.nvidia.com), free) | AI narrative titles, claim extraction and evidence judging |
+| `YOUTUBE_API_KEY` (Google Cloud console, free) | YouTube collection |
+| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` / `TELEGRAM_PHONE` ([my.telegram.org](https://my.telegram.org)) | Telegram collection |
+| `FACTCHECK_API_KEY` (Google, free, optional) | published fact-checks as evidence |
+
+To collect from Telegram, log the collector account in once (in a new terminal, inside the Threadline folder):
 
 ```bash
 uv run socmint telegram-login            # enter the code Telegram sends
 uv run socmint telegram-secure-session   # optional: encrypt the session file at rest
 ```
 
-### Start
+### Step 3 — Start Threadline
 
 | | |
 |---|---|
@@ -107,11 +130,44 @@ uv run socmint telegram-secure-session   # optional: encrypt the session file at
 | Linux | **Threadline** in the applications menu, or `./start.sh` |
 | Phone on the same Wi-Fi | **Threadline (phone access)** launcher (or `./start.sh --lan`) — prints the address to open on the phone |
 
-Every launcher checks the setup (re-syncs packages and rebuilds the dashboard when the code changed), starts Ollama
-if it is installed, warns about missing keys, starts the server and opens the browser. If Threadline is already
-running it just opens the browser. Close the window (or press Ctrl+C) to stop it.
+![Starting Threadline](docs/screenshots/00c_start.png)
 
-The server listens on `127.0.0.1` only (single user, no login).
+*What the launcher prints (real output from the macOS test machine, fresh install without keys): [1] packages and
+dashboard are up to date (it re-syncs and rebuilds by itself after an update), [2] the embedding model (skipped here
+with `--skip-ai`; normally it starts Ollama), [3] which keys are missing, [4] the server address. Normally it also
+opens the browser. If Threadline is already running it just opens the browser. Close the window or press Ctrl+C to
+stop it.*
+
+The server listens on `127.0.0.1` only (single user, no login); `--lan` opens it to your local network.
+
+### Step 4 — The dashboard opens
+
+![Home page](docs/screenshots/00d_home.png)
+
+*http://localhost:8000 — **New investigation** (what to search for, date range, platforms), **System status** (AI
+model, Ollama and embeddings, Telegram credentials and login, YouTube and Fact Check keys; the AI model, YouTube key
+and Telegram login have one-click tests) and the list of investigations. Here the synthetic demo from step 5 is listed.*
+
+### Step 5 — Try the demo (no keys needed)
+
+```bash
+uv run socmint demo --no-llm      # in a new terminal, inside the Threadline folder
+```
+
+It builds a fictional investigation (223 posts, videos and comments; 14 narratives; 32 claims; 2 coordinated
+clusters) in a few seconds.
+Refresh the Home page and open it:
+
+![Demo investigation](docs/screenshots/00e_demo.png)
+
+*The synthetic demo investigation ("Saltmere plant shutdown"): clearly marked as fictional, analysed without AI
+(deterministic methods and TF-IDF similarity). The pages described under [Usage](#usage) and
+[Understanding the output](#understanding-the-output) can all be explored on it.*
+
+### Step 6 — Your first live investigation
+
+With your keys in place, fill in **New investigation** on the Home page and press **Start investigation** — see
+[Usage](#usage) below.
 
 ---
 
